@@ -1,0 +1,195 @@
+{% extends "layout.html" %}
+{% set title = "Settings" %}
+{% set header_subtitle = "Settings" %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto flex flex-col gap-5">
+
+  <div class="glass rounded-3xl p-6 md:p-8">
+    <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
+    <p class="mt-2 text-sm text-white/60">Search and select a verified location, and choose a madhab for Asr.</p>
+  </div>
+
+  <!-- Location -->
+  <div class="glass rounded-3xl p-6 md:p-8">
+    <div class="text-sm text-white/60">Location</div>
+
+    <div class="mt-4">
+      <label class="text-sm text-white/80" for="locSearch">Search</label>
+      <input id="locSearch"
+             type="text"
+             placeholder="Type a city, town, or area (e.g. London, Bradford, Dubai)"
+             class="mt-2 w-full rounded-2xl px-4 py-3 bg-white/5 border border-white/10
+                    text-white caret-white placeholder:text-white/30
+                    focus:outline-none focus:ring-2 focus:ring-white/25 focus:border-white/20"
+             autocomplete="off" />
+      <div class="mt-2 text-xs text-white/50">
+        Tip: pick from the list to confirm the location is real.
+      </div>
+    </div>
+
+    <!-- Results -->
+    <div id="resultsWrap" class="mt-5 hidden">
+      <div class="text-xs text-white/60 mb-2">Select a match</div>
+      <div id="resultsList" class="flex flex-col gap-2"></div>
+    </div>
+
+    <!-- Selected -->
+    <div class="mt-5">
+      <div class="text-xs text-white/60">Selected location</div>
+      <div id="selectedName" class="mt-1 text-sm text-white/85">
+        {{ selected_name if selected_name else "None selected yet" }}
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="mt-4 text-sm text-red-300">{{ error }}</div>
+    {% endif %}
+
+    <!-- Save form -->
+    <form id="saveForm" method="POST" action="{{ url_for('settings_page') }}" class="mt-6 flex flex-col gap-5">
+      <input type="hidden" name="location_name" id="location_name" value="">
+      <input type="hidden" name="lat" id="lat" value="">
+      <input type="hidden" name="lon" id="lon" value="">
+      <input type="hidden" name="timezone" id="timezone" value="">
+
+      <!-- Madhab selector -->
+      <div class="pt-2 border-t border-white/10">
+        <div class="text-sm text-white/60">Madhab (affects Asr)</div>
+        <div class="mt-3 flex flex-col gap-2">
+          <label class="chip rounded-2xl px-4 py-3 flex items-center justify-between cursor-pointer hover:bg-white/10">
+            <div>
+              <div class="text-sm text-white/90">Standard</div>
+              <div class="text-xs text-white/55">Shafi’i / Maliki / Hanbali</div>
+            </div>
+            <input type="radio" name="school" value="0" {% if selected_school != 1 %}checked{% endif %}>
+          </label>
+
+          <label class="chip rounded-2xl px-4 py-3 flex items-center justify-between cursor-pointer hover:bg-white/10">
+            <div>
+              <div class="text-sm text-white/90">Hanafi</div>
+              <div class="text-xs text-white/55">Later Asr time</div>
+            </div>
+            <input type="radio" name="school" value="1" {% if selected_school == 1 %}checked{% endif %}>
+          </label>
+        </div>
+      </div>
+
+      <button id="saveBtn"
+              type="submit"
+              class="chip rounded-2xl px-4 py-3 text-sm text-white/90 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
+              disabled>
+        Save settings
+      </button>
+    </form>
+  </div>
+
+  <!-- Autoplay toggle -->
+  <div class="glass rounded-3xl p-6 md:p-8">
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <div class="text-sm font-semibold">Auto play at prayer time</div>
+        <div class="mt-1 text-xs text-white/60">Automatically play Azan when a prayer begins.</div>
+      </div>
+
+      <input type="checkbox" id="autoPlayToggle" class="scale-125">
+    </div>
+
+    <div class="mt-4 text-xs text-white/45">
+      Tip: some browsers require one manual click on the speaker first before allowing later audio.
+    </div>
+  </div>
+
+</div>
+
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+  // Autoplay toggle (stored in browser)
+  const toggle = document.getElementById("autoPlayToggle");
+  toggle.checked = localStorage.getItem("autoPlayEnabled") === "true";
+  toggle.addEventListener("change", () => {
+    localStorage.setItem("autoPlayEnabled", toggle.checked ? "true" : "false");
+  });
+
+  // Location search + select
+  const search = document.getElementById("locSearch");
+  const resultsWrap = document.getElementById("resultsWrap");
+  const resultsList = document.getElementById("resultsList");
+
+  const selectedName = document.getElementById("selectedName");
+  const saveBtn = document.getElementById("saveBtn");
+
+  const hiddenName = document.getElementById("location_name");
+  const hiddenLat = document.getElementById("lat");
+  const hiddenLon = document.getElementById("lon");
+  const hiddenTz  = document.getElementById("timezone");
+
+  let debounce = null;
+
+  function clearResults() {
+    resultsList.innerHTML = "";
+    resultsWrap.classList.add("hidden");
+  }
+
+  function setSelection(item) {
+    selectedName.textContent = item.display_name;
+    hiddenName.value = item.display_name;
+    hiddenLat.value = item.lat;
+    hiddenLon.value = item.lon;
+    hiddenTz.value  = item.timezone || "";
+    saveBtn.disabled = false;
+    clearResults();
+  }
+
+  function renderResults(items) {
+    resultsList.innerHTML = "";
+    if (!items.length) {
+      resultsWrap.classList.add("hidden");
+      return;
+    }
+    resultsWrap.classList.remove("hidden");
+
+    items.forEach(item => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        "text-left chip rounded-2xl px-4 py-3 hover:bg-white/10 " +
+        "flex items-center justify-between gap-3";
+      btn.innerHTML = `
+        <div>
+          <div class="text-sm text-white/90">${item.display_name}</div>
+          <div class="text-xs text-white/50">lat ${Number(item.lat).toFixed(4)}, lon ${Number(item.lon).toFixed(4)}</div>
+        </div>
+        <div class="text-xs text-white/45">Select</div>
+      `;
+      btn.addEventListener("click", () => setSelection(item));
+      resultsList.appendChild(btn);
+    });
+  }
+
+  async function doSearch(q) {
+    const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    renderResults(data.results || []);
+  }
+
+  search.addEventListener("input", () => {
+    const q = search.value.trim();
+
+    // require picking from list before saving location (madhab can still be changed)
+    saveBtn.disabled = true;
+    hiddenName.value = "";
+    hiddenLat.value = "";
+    hiddenLon.value = "";
+    hiddenTz.value = "";
+
+    if (debounce) clearTimeout(debounce);
+    if (q.length < 2) {
+      clearResults();
+      return;
+    }
+    debounce = setTimeout(() => doSearch(q), 250);
+  });
+});
+</script>
+{% endblock %}

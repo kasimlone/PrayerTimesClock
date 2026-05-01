@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{{ title if title else "Prayer Display" }}</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+
+  /* Kiosk layout tuning for 1024x600 (10.1") */
+  @media (max-width: 1024px) and (max-height: 600px) {
+    /* reduce page padding */
+    main { padding-top: 14px !important; padding-bottom: 14px !important; }
+    .mihrab { padding: 16px !important; }
+
+    /* tighten spacing */
+    .mihrab .grid { gap: 12px !important; }
+    .mihrab .flex.flex-col.gap-5 { gap: 12px !important; }
+
+    /* shrink the "hero" card heights */
+    .kiosk-hero { height: 380px !important; }
+    .kiosk-left { height: 380px !important; }
+
+    /* reduce clock sizing slightly */
+    .kiosk-clock {
+      font-size: clamp(4.8rem, 7.2vw, 6.8rem) !important;
+    }
+
+    /* reduce prayer card text a bit */
+    .prayer-grid .text-4xl { font-size: 2.25rem !important; line-height: 1.1 !important; }
+    .prayer-grid .p-6 { padding: 16px !important; }
+
+    /* top bar tighter */
+    .topbar-tight { padding-top: 6px !important; padding-bottom: 6px !important; }
+  }
+
+
+    :root{
+      --bg0:#05060a;
+      --bg1:#070a12;
+      --card: rgba(255,255,255,.06);
+      --line: rgba(255,255,255,.10);
+      --text:#f4f4f5;
+    }
+
+    body{
+      background:
+        radial-gradient(900px 700px at 20% 10%, rgba(45,212,191,.10), transparent 60%),
+        radial-gradient(900px 700px at 85% 20%, rgba(215,179,92,.10), transparent 60%),
+        linear-gradient(180deg, var(--bg0), var(--bg1));
+      color: var(--text);
+    }
+
+    .glass{
+      background: var(--card);
+      border: 1px solid var(--line);
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+    }
+
+    .chip{
+      border: 1px solid rgba(255,255,255,.12);
+      background: rgba(255,255,255,.05);
+    }
+
+    .mihrab{
+      position:relative;
+      overflow:hidden;
+    }
+    .mihrab::before{
+      content:"";
+      position:absolute;
+      inset:-40% -20% auto -20%;
+      height:140%;
+      background:
+        radial-gradient(closest-side at 50% 45%, rgba(215,179,92,.22), transparent 60%),
+        radial-gradient(closest-side at 50% 35%, rgba(45,212,191,.18), transparent 62%);
+      filter: blur(2px);
+      transform: translateY(-10%);
+    }
+    .mihrab::after{
+      content:"";
+      position:absolute;
+      inset:0;
+      background: radial-gradient(closest-side at 50% 0%, rgba(255,255,255,.08), transparent 60%);
+      pointer-events:none;
+    }
+  </style>
+</head>
+
+<body class="h-full">
+  <!-- Top bar -->
+  <div class="sticky top-0 z-50 border-b border-white/10 bg-black/20 backdrop-blur">
+    <div class="mx-auto max-w-6xl px-4 py-2 flex items-center justify-between topbar-tight">
+
+      <div class="text-xs text-white/60 truncate">
+        {{ header_subtitle if header_subtitle else "" }}
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="soundBtn"
+                class="chip rounded-xl px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+                type="button"
+                title="Play Azan">🔊</button>
+
+        {% if page == "settings" %}
+          <a href="{{ url_for('index') }}"
+             class="chip rounded-xl px-3 py-1.5 text-xs text-white/80 hover:bg-white/10">Done</a>
+        {% else %}
+          <a href="{{ url_for('settings_page') }}"
+             class="chip rounded-xl px-3 py-1.5 text-xs text-white/80 hover:bg-white/10">Settings</a>
+        {% endif %}
+
+        <button id="fsBtnTop"
+                class="chip rounded-xl px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+                type="button">Full screen</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="mx-auto max-w-6xl px-4 py-8">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Audio -->
+  <audio id="uiSound"
+         preload="auto"
+         src="{{ url_for('static', filename='sounds/Azan.mp3') }}"></audio>
+
+  <script>
+    // Fullscreen toggle
+    const fsBtnTop = document.getElementById("fsBtnTop");
+    if (fsBtnTop) {
+      fsBtnTop.addEventListener("click", async () => {
+        try {
+          if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+          else await document.exitFullscreen();
+        } catch (e) { console.log(e); }
+      });
+    }
+
+    // Global Azan controller
+    window.__azan = {
+      audio: document.getElementById("uiSound"),
+      async play() {
+        const a = window.__azan.audio;
+        a.currentTime = 0;
+        return a.play();
+      },
+      stop() {
+        const a = window.__azan.audio;
+        a.pause();
+        a.currentTime = 0;
+      },
+      isPlaying() {
+        const a = window.__azan.audio;
+        return a && !a.paused;
+      }
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,613 @@
+{% extends "layout.html" %}
+{% set title = "Prayer Times" %}
+{% set header_subtitle = city %}
+
+{% block content %}
+<div class="flex flex-col gap-4">
+
+  <section class="mihrab glass rounded-3xl p-4 md:p-8">
+    <div class="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+
+      <!-- LEFT COLUMN: Big clock (top) + Day curve (bottom) -->
+      <div class="flex flex-col gap-4 h-[460px]">
+
+        <!-- Big clock card -->
+        <div class="glass rounded-2xl p-6 md:p-8 flex-[1.2] relative overflow-hidden">
+          <!-- Clock view -->
+          <div id="clockView"
+               class="absolute inset-0 flex flex-col items-center justify-center text-center px-8">
+            <div id="clock"
+                 class="font-semibold tracking-tight leading-none"
+                 style="font-size: clamp(4.8rem, 8.2vw, 8.8rem); font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; width: 8ch; text-align: center;">
+              --:--:--
+            </div>
+            <div id="dateLine" class="mt-4 text-sm text-white/60">—</div>
+          </div>
+
+          <!-- Azan overlay (replaces clock) -->
+          <div id="azanPlayerView" class="absolute inset-0 hidden">
+            <div class="h-full w-full flex flex-col justify-center items-center text-center px-8">
+              <div id="azanTitle" class="text-3xl font-semibold">Azan is playing</div>
+              <div id="azanStatus" class="mt-3 text-sm text-white/60">—</div>
+
+              <button id="azanStopBtn"
+                      type="button"
+                      class="chip mt-8 rounded-xl px-6 py-2.5 text-sm text-white/85 hover:bg-white/10">
+                Stop
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Day curve card -->
+        <div class="glass rounded-2xl p-3 md:p-4 flex-[0.8] flex items-center justify-center overflow-hidden">
+          <svg id="sunArc"
+               viewBox="0 0 700 220"
+               class="w-full h-full"
+               role="img"
+               aria-label="Day line with prayer markers">
+
+            <defs>
+              <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3.0" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Baseline -->
+            <line x1="40" y1="180" x2="660" y2="180"
+                  stroke="rgba(255,255,255,0.12)"
+                  stroke-width="3"/>
+
+            <!-- Blue future path -->
+            <path id="arcBase"
+                  d="M 40 180
+                     C 100 180, 130 180, 170 165
+                     C 260 80, 320 60, 350 60
+                     C 380 60, 440 80, 530 165
+                     C 570 180, 600 180, 660 180"
+                  fill="none"
+                  stroke="rgba(120,170,255,0.60)"
+                  stroke-width="11"
+                  stroke-linecap="round"/>
+
+            <!-- Orange progress -->
+            <path id="arcProgress"
+                  d="M 40 180
+                     C 100 180, 130 180, 170 165
+                     C 260 80, 320 60, 350 60
+                     C 380 60, 440 80, 530 165
+                     C 570 180, 600 180, 660 180"
+                  fill="none"
+                  stroke="rgba(215,179,92,1)"
+                  stroke-width="11"
+                  stroke-linecap="round"
+                  filter="url(#softGlow)"/>
+
+            <g id="prayerDots"></g>
+
+            <!-- Sun marker (positioned by translate(x,y)) -->
+            <g id="sunMarker">
+              <circle id="sunHalo" r="26" fill="rgba(215,179,92,0.16)"></circle>
+              <circle id="sunCore" r="12" fill="rgba(215,179,92,0.95)"></circle>
+            </g>
+
+            <text id="labelLeft" x="40" y="210" font-size="14" fill="rgba(255,255,255,0.55)">Fajr</text>
+            <text id="labelRight" x="660" y="210" text-anchor="end"
+                  font-size="14" fill="rgba(255,255,255,0.55)">Isha</text>
+          </svg>
+
+          <style>
+            /* breathing glow for sun marker (circles only, so it stays on curve) */
+            @keyframes sunBreathe {
+              0%   { transform: scale(1); opacity: 0.85; }
+              50%  { transform: scale(1.08); opacity: 1; }
+              100% { transform: scale(1); opacity: 0.85; }
+            }
+            #sunHalo, #sunCore {
+              transform-box: fill-box;
+              transform-origin: center;
+              animation: sunBreathe 3.2s ease-in-out infinite;
+            }
+            #sunCore { animation-delay: 0.12s; }
+
+            /* dimming states */
+            .prayer-card{
+              transition: opacity 250ms ease, filter 250ms ease;
+            }
+            .prayer-card.passed{
+              opacity: 0.40;
+              filter: saturate(0.75);
+            }
+          </style>
+        </div>
+
+      </div>
+
+      <!-- RIGHT COLUMN: Next prayer (top) + Prayer cards (bottom) -->
+      <div class="flex flex-col gap-4 h-[460px]">
+
+        <!-- Next prayer countdown -->
+        <div class="glass rounded-2xl p-6 flex-[0.85] flex flex-col justify-center">
+          <div class="text-sm text-white/60">Next prayer</div>
+          <div id="nextPrayerName" class="mt-2 text-2xl font-semibold">—</div>
+
+          <div class="mt-5">
+            <div class="h-3 rounded-full bg-[rgba(120,170,255,0.28)] overflow-hidden">
+              <div id="nextPrayerBar"
+                   class="h-full rounded-full"
+                   style="width:0%; background: rgba(215,179,92,1);"></div>
+            </div>
+            <div id="nextPrayerIn" class="mt-3 text-sm text-white/65">—</div>
+          </div>
+        </div>
+
+        <!-- Prayer time cards -->
+        <div class="glass rounded-2xl p-4 flex-[1.15]">
+          <div class="grid grid-cols-3 gap-3 h-full">
+
+            {% set order = ["Fajr","Sunrise","Dhuhr","Asr","Maghrib","Isha"] %}
+            {% for name in order %}
+              {% if timings.get(name) %}
+                {% if name == "Sunrise" %}
+                  <div class="glass rounded-2xl p-3 flex flex-col justify-center items-center text-center"
+                       id="sunriseCard"
+                       data-time="{{ timings[name] }}">
+                    <div class="text-xs text-white/60">Sunrise</div>
+                    <div class="mt-1 text-2xl font-semibold tracking-tight time-value">{{ timings[name] }}</div>
+                  </div>
+                {% else %}
+                  <div class="glass rounded-2xl p-3 prayer-card flex flex-col justify-center items-center text-center"
+                       data-prayer="{{ name }}"
+                       data-time="{{ timings[name] }}">
+                    <div class="text-xs text-white/60">{{ name }}</div>
+                    <div class="mt-1 text-2xl font-semibold tracking-tight time-value">{{ timings[name] }}</div>
+                  </div>
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </section>
+
+  {% if error_msg %}
+    <div class="text-sm text-amber-200/90">{{ error_msg }}</div>
+  {% endif %}
+
+</div>
+
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+  const azan = window.__azan;
+  const soundBtn = document.getElementById("soundBtn");
+
+  // Clock + Player overlay (now in LEFT top card)
+  const clockView = document.getElementById("clockView");
+  const azanPlayerView = document.getElementById("azanPlayerView");
+  const azanTitle = document.getElementById("azanTitle");
+  const azanStatus = document.getElementById("azanStatus");
+  const azanStopBtn = document.getElementById("azanStopBtn");
+
+  function showPlayer(mainTitleText, statusText){
+    clockView.classList.add("hidden");
+    azanPlayerView.classList.remove("hidden");
+    azanTitle.textContent = mainTitleText || "Azan is playing";
+    azanStatus.textContent = statusText || "Playing…";
+  }
+  function showClock(){
+    azanPlayerView.classList.add("hidden");
+    clockView.classList.remove("hidden");
+    azanTitle.textContent = "Azan is playing";
+    azanStatus.textContent = "—";
+  }
+
+  async function startAzanManual(){
+    showPlayer("Azan is playing", "Starting…");
+    try {
+      await azan.play();
+      showPlayer("Azan is playing", "Playing…");
+    } catch (e) {
+      showPlayer("Azan is playing", "Playback blocked by browser. Try clicking again.");
+      console.error(e);
+    }
+  }
+
+  function stopAzan(){
+    azan.stop();
+    showClock();
+  }
+
+  soundBtn?.addEventListener("click", () => {
+    if (azan.isPlaying()) stopAzan();
+    else startAzanManual();
+  });
+
+  azanStopBtn?.addEventListener("click", stopAzan);
+  azan.audio?.addEventListener("ended", showClock);
+
+  // Clock tick
+  const clockEl = document.getElementById("clock");
+  const dateEl = document.getElementById("dateLine");
+  const scheduleDayLabel = document.getElementById("scheduleDayLabel");
+  const pad = (n) => String(n).padStart(2, "0");
+  const initialTodaySchedule = { date: {{ today_date|tojson }}, timings: {{ timings|tojson }} };
+  const initialTomorrowSchedule = { date: {{ tomorrow_date|tojson }}, timings: {{ tomorrow_timings|tojson }} };
+  const scheduleCache = new Map();
+  scheduleCache.set(initialTodaySchedule.date, initialTodaySchedule.timings || {});
+  scheduleCache.set(initialTomorrowSchedule.date, initialTomorrowSchedule.timings || {});
+  const pendingScheduleFetches = new Map();
+  let scheduleCurrent = initialTodaySchedule;
+  let scheduleNext = initialTomorrowSchedule;
+  let activeScheduleDate = null;
+
+  function tick(){
+    const d = new Date();
+    clockEl.textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    dateEl.textContent = d.toLocaleDateString(undefined, {
+      weekday:"long", year:"numeric", month:"long", day:"numeric"
+    });
+  }
+  setInterval(tick, 250);
+  tick();
+
+  // Helpers
+  function parseYmdLocal(ymdStr){
+    if (!ymdStr) return null;
+    const parts = ymdStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+  }
+
+  function parseTimeOnDate(hhmm, ymdStr){
+    if (!hhmm || hhmm === "—") return null;
+    const parts = hhmm.split(":");
+    if (parts.length < 2) return null;
+    const h = Number(parts[0]), m = Number(parts[1]);
+    if (Number.isNaN(h) || Number.isNaN(m)) return null;
+    const d = parseYmdLocal(ymdStr);
+    if (!d) return null;
+    d.setHours(h, m, 0, 0);
+    return d;
+  }
+
+  function parseCardTime(cardEl){
+    return parseTimeOnDate(cardEl?.dataset?.time, cardEl?.dataset?.date);
+  }
+
+  function fmtDur(ms){
+    if(ms < 0) ms = 0;
+    const s=Math.floor(ms/1000);
+    const hh=Math.floor(s/3600);
+    const mm=Math.floor((s%3600)/60);
+    const ss=s%60;
+    return `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+  }
+
+  function ymd(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+
+  function addDaysYmd(ymdStr, days){
+    const d = parseYmdLocal(ymdStr);
+    if (!d) return null;
+    d.setDate(d.getDate() + days);
+    return ymd(d);
+  }
+
+  function getIshaTime(schedule){
+    return parseTimeOnDate(schedule?.timings?.Isha, schedule?.date);
+  }
+
+  async function fetchScheduleForDate(dateStr){
+    if (!dateStr) return null;
+
+    if (scheduleCache.has(dateStr)) {
+      return { date: dateStr, timings: scheduleCache.get(dateStr) };
+    }
+
+    if (pendingScheduleFetches.has(dateStr)) {
+      return pendingScheduleFetches.get(dateStr);
+    }
+
+    const req = fetch(`/api/timings?date=${encodeURIComponent(dateStr)}`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.timings) return null;
+        scheduleCache.set(dateStr, data.timings);
+        return { date: dateStr, timings: data.timings };
+      })
+      .catch(() => null)
+      .finally(() => pendingScheduleFetches.delete(dateStr));
+
+    pendingScheduleFetches.set(dateStr, req);
+    return req;
+  }
+
+  function ensureUpcomingSchedule(){
+    const wantedDate = addDaysYmd(scheduleCurrent?.date, 1);
+    if (!wantedDate) return;
+
+    if (scheduleNext?.date === wantedDate && getIshaTime(scheduleNext)) return;
+
+    const cached = scheduleCache.get(wantedDate);
+    if (cached) {
+      scheduleNext = { date: wantedDate, timings: cached };
+      return;
+    }
+
+    fetchScheduleForDate(wantedDate).then((loaded) => {
+      if (!loaded) return;
+      const expectedPrevDate = addDaysYmd(loaded.date, -1);
+      if (scheduleCurrent?.date === expectedPrevDate) {
+        scheduleNext = loaded;
+        syncActiveSchedule();
+      }
+    });
+  }
+
+  function setCardTime(card, hhmm, scheduleDate){
+    const normalized = hhmm || "—";
+    card.dataset.time = normalized;
+    card.dataset.date = scheduleDate;
+    const timeValue = card.querySelector(".time-value");
+    if (timeValue) timeValue.textContent = normalized;
+  }
+
+  function applyScheduleToCards(schedule){
+    document.querySelectorAll(".prayer-card").forEach(card => {
+      const name = card.dataset.prayer;
+      setCardTime(card, schedule.timings?.[name], schedule.date);
+    });
+
+    const sunriseCard = document.getElementById("sunriseCard");
+    if (sunriseCard) setCardTime(sunriseCard, schedule.timings?.Sunrise, schedule.date);
+
+    const scheduleDate = parseYmdLocal(schedule.date);
+    if (scheduleDayLabel) {
+      scheduleDayLabel.textContent = scheduleDate
+        ? `Prayer schedule: ${scheduleDate.toLocaleDateString(undefined, { weekday:"long", month:"long", day:"numeric" })}`
+        : "Prayer schedule: —";
+    }
+  }
+
+  function syncActiveSchedule(){
+    const now = new Date();
+    let switched = false;
+
+    while (true) {
+      const currentIsha = getIshaTime(scheduleCurrent);
+      if (!currentIsha || now < currentIsha) break;
+
+      const nextIsha = getIshaTime(scheduleNext);
+      if (!nextIsha) break;
+
+      scheduleCurrent = scheduleNext;
+      switched = true;
+
+      const candidateDate = addDaysYmd(scheduleCurrent.date, 1);
+      if (!candidateDate) break;
+
+      const cached = scheduleCache.get(candidateDate);
+      if (cached) {
+        scheduleNext = { date: candidateDate, timings: cached };
+      } else {
+        scheduleNext = { date: candidateDate, timings: {} };
+      }
+    }
+
+    if (switched || scheduleCurrent?.date !== activeScheduleDate) {
+      activeScheduleDate = scheduleCurrent?.date || null;
+      if (scheduleCurrent) applyScheduleToCards(scheduleCurrent);
+    }
+
+    ensureUpcomingSchedule();
+  }
+
+  // Next prayer UI (uses only .prayer-card items — Sunrise excluded automatically)
+  const nextName = document.getElementById("nextPrayerName");
+  const nextIn = document.getElementById("nextPrayerIn");
+  const nextBar = document.getElementById("nextPrayerBar");
+
+  async function maybeAutoPlay(prayerName, eventDate){
+    const enabled = localStorage.getItem("autoPlayEnabled")==="true";
+    if (!enabled) return;
+
+    const key = `${ymd(eventDate)}::${prayerName}`;
+    if (localStorage.getItem("lastAutoPlayedKey") === key) return;
+
+    showPlayer(`It is time for ${prayerName}`, "Starting…");
+    try {
+      await azan.play();
+      showPlayer(`It is time for ${prayerName}`, "Playing…");
+    } catch (e) {
+      showPlayer(`It is time for ${prayerName}`, "Playback blocked by browser.");
+      console.error(e);
+    }
+
+    localStorage.setItem("lastAutoPlayedKey", key);
+  }
+
+  function updateNextPrayer(){
+    syncActiveSchedule();
+
+    const items=[...document.querySelectorAll(".prayer-card")]
+      .map(el => ({ name: el.dataset.prayer, t: parseCardTime(el) }))
+      .filter(x => x.t instanceof Date)
+      .sort((a,b)=>a.t-b.t);
+
+    if(!items.length){
+      nextName.textContent = "—";
+      nextIn.textContent = "—";
+      nextBar.style.width = "0%";
+      return;
+    }
+
+    const now=new Date();
+
+    let prev=null;
+    for(let i=items.length-1;i>=0;i--){
+      if(items[i].t<=now){ prev=items[i]; break; }
+    }
+    if(!prev){
+      prev={...items[items.length-1], t:new Date(items[items.length-1].t.getTime()-86400000)};
+    }
+
+    let next=items.find(p=>p.t>now);
+    if(!next){
+      next={...items[0], t:new Date(items[0].t.getTime()+86400000)};
+    }
+
+    nextName.textContent = next.name;
+    nextIn.textContent = `in ${fmtDur(next.t-now)}`;
+
+    const span=next.t-prev.t;
+    const elapsed=now-prev.t;
+    const pct = span>0 ? Math.max(0, Math.min(1, elapsed/span)) : 0;
+    nextBar.style.width = `${Math.round(pct*100)}%`;
+
+    if (Math.abs(next.t - now) < 1200) {
+      maybeAutoPlay(next.name, next.t);
+    }
+  }
+
+  setInterval(updateNextPrayer, 250);
+  updateNextPrayer();
+
+  // ----- Day curve logic -----
+  const dotsGroup = document.getElementById("prayerDots");
+  const sunMarker = document.getElementById("sunMarker");
+  const labelLeft = document.getElementById("labelLeft");
+  const labelRight = document.getElementById("labelRight");
+  const arcBase = document.getElementById("arcBase");
+  const arcProgress = document.getElementById("arcProgress");
+
+  function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+  function getPointOnPath(pathEl, t){
+    const total = pathEl.getTotalLength();
+    const p = pathEl.getPointAtLength(clamp(t, 0, 1) * total);
+    return { x: p.x, y: p.y };
+  }
+
+  function minutesSinceMidnight(d){
+    return d.getHours()*60 + d.getMinutes() + d.getSeconds()/60;
+  }
+
+  function fmtHM(d){ return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+
+  function buildDot(name, dt, t){
+    const p = getPointOnPath(arcBase, t);
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+
+    const halo = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    halo.setAttribute("cx", p.x);
+    halo.setAttribute("cy", p.y);
+    halo.setAttribute("r", 16);
+    halo.setAttribute("fill", "rgba(255,255,255,0.10)");
+
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("cx", p.x);
+    dot.setAttribute("cy", p.y);
+    dot.setAttribute("r", 7);
+    dot.setAttribute("fill", "rgba(255,255,255,0.92)");
+    dot.setAttribute("stroke", "rgba(255,255,255,0.28)");
+    dot.setAttribute("stroke-width", "1.4");
+
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = `${name} — ${fmtHM(dt)}`;
+
+    g.appendChild(halo);
+    g.appendChild(dot);
+    g.appendChild(title);
+    return g;
+  }
+
+  function setProgressStroke(pathEl, t){
+    const total = pathEl.getTotalLength();
+    const shown = clamp(t, 0, 1) * total;
+    pathEl.style.strokeDasharray = `${shown} ${total}`;
+    pathEl.style.strokeDashoffset = "0";
+  }
+
+  function updateCurve(){
+    if(!arcBase || !arcProgress || !dotsGroup || !sunMarker) return;
+    syncActiveSchedule();
+
+    // Use prayer-card elements (Sunrise not included)
+    const cards = [...document.querySelectorAll(".prayer-card")];
+    const prayers = cards
+      .map(el => {
+        const dt = parseCardTime(el);
+        return dt ? { name: el.dataset.prayer, dt } : null;
+      })
+      .filter(Boolean)
+      .sort((a,b) => a.dt - b.dt);
+
+    const fajr = prayers.find(p => p.name === "Fajr")?.dt;
+    const isha = prayers.find(p => p.name === "Isha")?.dt;
+
+    if(!fajr || !isha || isha <= fajr) return;
+
+    labelLeft.textContent = `Fajr ${fmtHM(fajr)}`;
+    labelRight.textContent = `Isha ${fmtHM(isha)}`;
+
+    const startMin = minutesSinceMidnight(fajr);
+    const endMin = minutesSinceMidnight(isha);
+    const span = endMin - startMin;
+
+    const PAD = 0.08; // extra ends so dots don't touch edges
+    function timeToT(dt){
+      const raw = (minutesSinceMidnight(dt) - startMin) / span;
+      return PAD + raw * (1 - 2*PAD);
+    }
+
+    dotsGroup.innerHTML = "";
+    prayers.forEach(p => dotsGroup.appendChild(buildDot(p.name, p.dt, timeToT(p.dt))));
+
+    const now = new Date();
+    const rawNow = (minutesSinceMidnight(now) - startMin) / span;
+    const tNow = PAD + rawNow * (1 - 2*PAD);
+
+    const pos = getPointOnPath(arcBase, tNow);
+    sunMarker.setAttribute("transform", `translate(${pos.x} ${pos.y})`);
+
+    setProgressStroke(arcProgress, tNow);
+  }
+
+  arcProgress.style.strokeDasharray = "0 9999";
+  arcProgress.style.strokeDashoffset = "0";
+  setInterval(updateCurve, 1000);
+  updateCurve();
+
+  // ----- Dim passed cards -----
+  function updateDimmedCards(){
+    const now = new Date();
+    syncActiveSchedule();
+
+    document.querySelectorAll(".prayer-card").forEach(card => {
+      const t = parseCardTime(card);
+      if (!t) return;
+      if (t.getTime() <= now.getTime()) card.classList.add("passed");
+      else card.classList.remove("passed");
+    });
+
+    const sunriseCard = document.getElementById("sunriseCard");
+    if (sunriseCard) {
+      const t = parseCardTime(sunriseCard);
+      sunriseCard.style.opacity = (t && t <= now) ? "0.55" : "1";
+      sunriseCard.style.filter  = (t && t <= now) ? "saturate(0.80)" : "none";
+    }
+  }
+
+  setInterval(updateDimmedCards, 1000);
+  updateDimmedCards();
+});
+</script>
+{% endblock %}
